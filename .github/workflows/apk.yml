@@ -25,14 +25,18 @@ jobs:
           gradle-version: '8.7'
       - name: Create project
         run: |
-          J=android/src/main/java/kr/shift/app
-          mkdir -p $J android/src/main/assets
+          M=android/src/main
+          J=$M/java/kr/shift/app
+          mkdir -p $J $M/assets $M/res/drawable $M/res/mipmap-anydpi-v26
           printf '%s' "$F_SETTINGS" > android/settings.gradle
           printf '%s' "$F_BUILD" > android/build.gradle
-          printf '%s' "$F_MANIFEST" > android/src/main/AndroidManifest.xml
+          printf '%s' "$F_MANIFEST" > $M/AndroidManifest.xml
+          printf '%s' "$F_ICON" > $M/res/mipmap-anydpi-v26/ic_launcher.xml
+          printf '%s' "$F_ICON_BG" > $M/res/drawable/ic_bg.xml
+          printf '%s' "$F_ICON_FG" > $M/res/drawable/ic_fg.xml
           printf '%s' "$F_MAIN" > $J/MainActivity.java
           printf '%s' "$F_ALARM" > $J/AlarmReceiver.java
-          printf '%s' "$F_HTML" > android/src/main/assets/index.html
+          printf '%s' "$F_HTML" > $M/assets/index.html
       - name: Build
         run: |
           cd android
@@ -66,6 +70,28 @@ jobs:
             targetCompatibility JavaVersion.VERSION_17
           }
         }
+      F_ICON: |
+        <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+          <background android:drawable="@drawable/ic_bg" />
+          <foreground android:drawable="@drawable/ic_fg" />
+        </adaptive-icon>
+      F_ICON_BG: |
+        <shape xmlns:android="http://schemas.android.com/apk/res/android">
+          <solid android:color="#4571D0" />
+        </shape>
+      F_ICON_FG: |
+        <vector xmlns:android="http://schemas.android.com/apk/res/android"
+          android:width="108dp"
+          android:height="108dp"
+          android:viewportWidth="108"
+          android:viewportHeight="108">
+          <path android:fillColor="#FFFFFF" android:pathData="M37,34h34a5,5 0 0 1 5,5v34a5,5 0 0 1 -5,5h-34a5,5 0 0 1 -5,-5v-34a5,5 0 0 1 5,-5z" />
+          <path android:fillColor="#22386F" android:pathData="M37,34h34a5,5 0 0 1 5,5v7h-44v-7a5,5 0 0 1 5,-5z" />
+          <path android:fillColor="#FFFFFF" android:pathData="M41.5,30h3v8h-3zM63.5,30h3v8h-3z" />
+          <path android:fillColor="#4571D0" android:pathData="M36,51h10v8h-10zM49,51h10v8h-10z" />
+          <path android:fillColor="#6A6524" android:pathData="M62,51h10v8h-10zM36,63.5h10v8h-10z" />
+          <path android:fillColor="#E5484D" android:pathData="M49,63.5h10v8h-10zM62,63.5h10v8h-10z" />
+        </vector>
       F_MANIFEST: |
         <manifest xmlns:android="http://schemas.android.com/apk/res/android">
           <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
@@ -76,13 +102,13 @@ jobs:
           <uses-permission android:name="android.permission.VIBRATE" />
           <application
             android:label="교대근무"
-            android:icon="@android:drawable/ic_lock_idle_alarm"
-            android:theme="@android:style/Theme.DeviceDefault.DayNight">
+            android:icon="@mipmap/ic_launcher"
+            android:theme="@android:style/Theme.DeviceDefault.Light">
             <activity
               android:name=".MainActivity"
               android:exported="true"
               android:launchMode="singleTop"
-              android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+              android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
               <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -103,8 +129,10 @@ jobs:
         import android.app.AlertDialog;
         import android.app.NotificationManager;
         import android.content.Intent;
+        import android.graphics.Color;
         import android.os.Build;
         import android.os.Bundle;
+        import android.view.View;
         import android.view.Window;
         import android.webkit.JavascriptInterface;
         import android.webkit.WebChromeClient;
@@ -124,11 +152,16 @@ jobs:
             super.onCreate(state);
             requestWindowFeature(Window.FEATURE_NO_TITLE);
             WebView web = new WebView(this);
+            web.setBackgroundColor(Color.WHITE);
             web.getSettings().setJavaScriptEnabled(true);
             web.getSettings().setDomStorageEnabled(true);
             web.setWebChromeClient(new WebChromeClient());
             web.addJavascriptInterface(new Bridge(), "AndroidAlarm");
             setContentView(web);
+            getWindow().setStatusBarColor(Color.WHITE);
+            getWindow().setNavigationBarColor(Color.WHITE);
+            getWindow().getDecorView().setSystemUiVisibility(
+              View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
             web.loadUrl("file:///android_asset/index.html");
             if (Build.VERSION.SDK_INT >= 33) {
               requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
@@ -247,10 +280,9 @@ jobs:
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <title>교대근무</title>
         <style>
-        :root{color-scheme:light dark;--bg:#fff;--card:#f1f2f4;--fg:#111;--sub:#5d6068;--sel:#2563c9;--sun:#c22f2f;--line:#c9cbd0}
-        @media(prefers-color-scheme:dark){:root{--bg:#16171a;--card:#26282d;--fg:#f1f1f3;--sub:#a9acb5;--sel:#7fb0ff;--sun:#ff8f8f;--line:#44474f}}
+        :root{color-scheme:light;--bg:#fff;--card:#f1f2f4;--fg:#111;--sub:#5d6068;--sel:#2563c9;--sun:#c22f2f;--line:#c9cbd0}
         *{box-sizing:border-box}
-        body{margin:0 auto;max-width:480px;padding:16px;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
+        body{margin:0 auto;max-width:480px;padding:16px;overflow-x:hidden;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
         button,select,input{font:inherit;color:inherit;background:var(--card);border:0;border-radius:10px;min-height:44px;padding:0 12px}
         .card{background:var(--card);border-radius:14px;padding:16px;margin-top:12px}
         .big{font-size:24px;font-weight:600;margin:4px 0}
@@ -263,7 +295,7 @@ jobs:
         .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));margin:0 -16px;text-align:center}
         #week{font-size:14px;font-weight:600;padding-bottom:6px}
         #week span:first-child{color:var(--sun)}
-        #cal{border-top:1px solid var(--line)}
+        #cal{border-top:1px solid var(--line);touch-action:pan-y}
         .cell{display:flex;flex-direction:column;align-items:center;min-height:92px;padding:3px 2px;background:none;border-radius:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
         .cell:nth-child(7n){border-right:0}
         .cell.sel{outline:2px solid var(--sel);outline-offset:-2px}
@@ -566,7 +598,45 @@ jobs:
           };
           $('edit').append(b);
         }
-        function move(n) { view.setMonth(view.getMonth() + n); sel = key(view); draw(); }
+
+        // 달 넘기기: n이 1이면 다음 달, -1이면 이전 달
+        function move(n) {
+          view.setMonth(view.getMonth() + n);
+          sel = key(view);
+          draw();
+          if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+          $('cal').animate(
+            [{transform: 'translateX(' + n * 40 + '%)', opacity: 0}, {transform: 'none', opacity: 1}],
+            {duration: 200, easing: 'ease-out'});
+        }
+        // 손가락으로 밀어서 넘기기
+        let sx = 0, sy = 0, dx = 0, mode = '';
+        $('cal').addEventListener('touchstart', e => {
+          mode = e.touches.length === 1 ? 'wait' : '';
+          sx = e.touches[0].clientX;
+          sy = e.touches[0].clientY;
+          dx = 0;
+        }, {passive: true});
+        $('cal').addEventListener('touchmove', e => {
+          if (!mode) return;
+          const x = e.touches[0].clientX - sx, y = e.touches[0].clientY - sy;
+          if (mode === 'wait') {
+            if (Math.abs(x) < 10 && Math.abs(y) < 10) return;
+            mode = Math.abs(x) > Math.abs(y) ? 'slide' : '';
+            if (!mode) return;
+          }
+          dx = x;
+          $('cal').style.transform = 'translateX(' + dx + 'px)';
+        }, {passive: true});
+        function endSlide(ok) {
+          const go = ok && mode === 'slide' && Math.abs(dx) > 50;
+          mode = '';
+          $('cal').style.transform = '';
+          if (go) move(dx < 0 ? 1 : -1);
+        }
+        $('cal').addEventListener('touchend', () => endSlide(true));
+        $('cal').addEventListener('touchcancel', () => endSlide(false));
+
         function goToday() { today = sel = key(new Date()); view = toDate(today); view.setDate(1); draw(); }
         $('prev').onclick = () => move(-1);
         $('next').onclick = () => move(1);
