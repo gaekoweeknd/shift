@@ -10,6 +10,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - name: Check code
+        run: |
+          if [ "$F_END" != "ok" ]; then
+            echo "::error::코드 끝부분이 잘렸어요. 전체를 다시 붙여넣어 주세요."
+            exit 1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -21,73 +27,74 @@ jobs:
         run: |
           J=android/src/main/java/kr/shift/app
           mkdir -p $J android/src/main/assets
-          cat > android/src/main/assets/index.html <<'EOF'
-          <!DOCTYPE html>
-          <html lang="ko">
-          <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width,initial-scale=1">
-          <title>교대근무</title>
-          <style>
-          :root{color-scheme:light dark;--bg:#fff;--card:#f1f2f4;--fg:#1b1c1f;--sub:#5d6068;--sel:#2563c9;--sun:#c22f2f}
-          @media(prefers-color-scheme:dark){:root{--bg:#16171a;--card:#26282d;--fg:#f1f1f3;--sub:#a9acb5;--sel:#7fb0ff;--sun:#ff8f8f}}
-          *{box-sizing:border-box}
-          body{margin:0 auto;max-width:480px;padding:16px;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
-          button,select,input{font:inherit;color:inherit;background:var(--card);border:0;border-radius:10px;min-height:44px;padding:0 12px}
-          .card{background:var(--card);border-radius:14px;padding:16px;margin-top:12px}
-          .big{font-size:24px;font-weight:600;margin:4px 0}
-          .sub,label{font-size:14px;color:var(--sub)}
-          .row{display:flex;gap:6px;align-items:center;margin:12px 0}
-          .row>*{flex:1;min-width:0}
-          #title{flex:3;text-align:center;font-size:18px;font-weight:600}
-          .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
-          .day{background:none;padding:4px 0;min-height:56px;font-size:13px}
-          .day.today{outline:1px solid var(--sub)}
-          .day.sel{outline:2px solid var(--sel)}
-          .tag{display:block;margin:4px 4px 0;padding:3px 0;border-radius:6px;font-weight:600}
-          .주{background:#ffe08a;color:#563c00}
-          .오{background:#a5e6d6;color:#074a3c}
-          .야{background:#cbc4ff;color:#2f2580}
-          .휴{background:#d9dbe0;color:#3b3e45}
-          .연{background:#ffc4dc;color:#7a1746}
-          #edit button{padding:0;font-size:14px}
-          label{display:block;margin:14px 0 4px}
-          .w{width:100%}
-          #err{color:var(--sun);font-size:14px}
-          summary{padding:14px 0;font-weight:600}
-          </style>
-          </head>
-          <body>
-          <div class="card">
-            <div class="sub" id="tDate"></div>
-            <div class="big" id="tShift"></div>
-            <div class="sub" id="tNext"></div>
-            <div class="sub" id="tAlarm"></div>
-          </div>
-          <div class="row">
-            <button id="prev" aria-label="이전 달">‹</button>
-            <div id="title"></div>
-            <button id="next" aria-label="다음 달">›</button>
-            <button id="now">오늘</button>
-          </div>
-          <div class="grid sub" id="week"></div>
-          <div class="grid" id="cal"></div>
-          <div class="row"><b id="selText"></b></div>
-          <div class="row" id="edit"></div>
-          <button id="push" class="w"></button>
-          <div class="card" id="sum"></div>
-          <details>
-            <summary>근무별 알람</summary>
-            <div id="alarms"></div>
-          </details>
-          <details id="set">
-            <summary>근무 설정</summary>
-            <label for="preset">근무 패턴</label>
-            <select id="preset" class="w"></select>
-            <label for="pattern">반복 순서 (주·오·야·휴)</label>
-            <input id="pattern" class="w" autocomplete="off">
-            <div id="err" aria-live="polite"></div>
-            <label for="base">기준일</label>
-            <input id="base" class="w" type="date">
-            <label for="pos">기준일의 내 근무</label>
-        
+          printf '%s' "$F_SETTINGS" > android/settings.gradle
+          printf '%s' "$F_BUILD" > android/build.gradle
+          printf '%s' "$F_MANIFEST" > android/src/main/AndroidManifest.xml
+          printf '%s' "$F_MAIN" > $J/MainActivity.java
+          printf '%s' "$F_ALARM" > $J/AlarmReceiver.java
+          printf '%s' "$F_HTML" > android/src/main/assets/index.html
+      - name: Build
+        run: |
+          cd android
+          gradle assembleDebug --no-daemon
+          cp build/outputs/apk/debug/*.apk ../shift-app.apk
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ github.run_number }}
+        run: gh release create "$TAG" shift-app.apk --title "교대근무 $TAG" --notes "APK"
+    env:
+      F_SETTINGS: |
+        pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+        dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+        rootProject.name = 'shift'
+      F_BUILD: |
+        plugins { id 'com.android.application' version '8.5.2' }
+        android {
+          namespace 'kr.shift.app'
+          compileSdk 34
+          defaultConfig {
+            applicationId 'kr.shift.app'
+            minSdk 29
+            targetSdk 34
+            versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+            versionName '1.0'
+          }
+          compileOptions {
+            sourceCompatibility JavaVersion.VERSION_17
+            targetCompatibility JavaVersion.VERSION_17
+          }
+        }
+      F_MANIFEST: |
+        <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+          <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+          <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+          <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+          <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+          <uses-permission android:name="android.permission.VIBRATE" />
+          <application
+            android:label="교대근무"
+            android:icon="@android:drawable/ic_lock_idle_alarm"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight">
+            <activity
+              android:name=".MainActivity"
+              android:exported="true"
+              android:launchMode="singleTop"
+              android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+              <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+              </intent-filter>
+            </activity>
+            <receiver android:name=".AlarmReceiver" android:exported="false">
+              <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+              </intent-filter>
+            </receiver>
+          </application>
+        </manifest>
+      F_MAIN: |
+        package kr.shift.app;
