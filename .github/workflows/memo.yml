@@ -1,0 +1,569 @@
+name: MEMO
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/memo.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check code
+        run: |
+          if [ "$F_END" != "ok" ]; then
+            echo "::error::코드 끝부분이 잘렸어요. 전체를 다시 붙여넣어 주세요."
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Create project
+        run: |
+          M=android/src/main
+          J=$M/java/kr/memo/app
+          mkdir -p $J $M/assets $M/res/drawable $M/res/mipmap-anydpi-v26
+          printf '%s' "$F_SETTINGS" > android/settings.gradle
+          printf '%s' "$F_BUILD" > android/build.gradle
+          printf '%s' "$F_MANIFEST" > $M/AndroidManifest.xml
+          printf '%s' "$F_ICON" > $M/res/mipmap-anydpi-v26/ic_launcher.xml
+          printf '%s' "$F_ICON_BG" > $M/res/drawable/ic_bg.xml
+          printf '%s' "$F_ICON_FG" > $M/res/drawable/ic_fg.xml
+          printf '%s' "$F_MAIN" > $J/MainActivity.java
+          printf '%s' "$F_SERVER" > $J/MemoServer.java
+          printf '%s' "$F_HTML" > $M/assets/index.html
+      - name: Build
+        run: |
+          cd android
+          gradle assembleDebug --no-daemon
+          cp build/outputs/apk/debug/*.apk ../memo-app.apk
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete memo --yes --cleanup-tag || true
+          gh release create memo memo-app.apk --title "코드 메모장" --notes "APK" --latest=false
+    env:
+      F_SETTINGS: |
+        pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+        dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+        rootProject.name = 'memo'
+      F_BUILD: |
+        plugins { id 'com.android.application' version '8.5.2' }
+        android {
+          namespace 'kr.memo.app'
+          compileSdk 34
+          defaultConfig {
+            applicationId 'kr.memo.app'
+            minSdk 29
+            targetSdk 34
+            versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+            versionName '1.0'
+          }
+          compileOptions {
+            sourceCompatibility JavaVersion.VERSION_17
+            targetCompatibility JavaVersion.VERSION_17
+          }
+        }
+      F_ICON: |
+        <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+          <background android:drawable="@drawable/ic_bg" />
+          <foreground android:drawable="@drawable/ic_fg" />
+        </adaptive-icon>
+      F_ICON_BG: |
+        <shape xmlns:android="http://schemas.android.com/apk/res/android">
+          <solid android:color="#1F7A5C" />
+        </shape>
+      F_ICON_FG: |
+        <vector xmlns:android="http://schemas.android.com/apk/res/android"
+          android:width="108dp"
+          android:height="108dp"
+          android:viewportWidth="108"
+          android:viewportHeight="108">
+          <path android:fillColor="#FFFFFF" android:pathData="M36,31h36v46h-36z" />
+          <path android:fillColor="#1F7A5C" android:pathData="M41,38h16v4h-16zM46,46h20v4h-20zM51,54h15v4h-15zM46,62h14v4h-14zM41,70h10v3h-10z" />
+        </vector>
+      F_MANIFEST: |
+        <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <uses-permission android:name="android.permission.INTERNET" />
+          <application
+            android:label="코드 메모장"
+            android:icon="@mipmap/ic_launcher"
+            android:theme="@android:style/Theme.DeviceDefault.Light">
+            <activity
+              android:name=".MainActivity"
+              android:exported="true"
+              android:launchMode="singleTop"
+              android:windowSoftInputMode="adjustResize"
+              android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
+              <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+              </intent-filter>
+            </activity>
+          </application>
+        </manifest>
+      F_MAIN: |
+        package kr.memo.app;
+
+        import android.app.Activity;
+        import android.content.ClipData;
+        import android.content.ClipboardManager;
+        import android.content.ContentValues;
+        import android.graphics.Color;
+        import android.net.Uri;
+        import android.os.Bundle;
+        import android.os.Environment;
+        import android.provider.MediaStore;
+        import android.view.View;
+        import android.view.Window;
+        import android.view.WindowManager;
+        import android.webkit.JavascriptInterface;
+        import android.webkit.WebChromeClient;
+        import android.webkit.WebView;
+        import java.io.IOException;
+        import java.io.OutputStream;
+        import java.nio.charset.StandardCharsets;
+
+        public class MainActivity extends Activity {
+          private WebView web;
+          private MemoServer server;
+
+          public class Bridge {
+            @JavascriptInterface
+            public String load() {
+              return getSharedPreferences("memo", MODE_PRIVATE).getString("list", "[]");
+            }
+
+            @JavascriptInterface
+            public boolean store(String json) {
+              return getSharedPreferences("memo", MODE_PRIVATE).edit().putString("list", json).commit();
+            }
+
+            @JavascriptInterface
+            public String paste() {
+              ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
+              if (clip == null || clip.getItemCount() == 0) return "";
+              CharSequence text = clip.getItemAt(0).getText();
+              return text == null ? "" : text.toString();
+            }
+
+            @JavascriptInterface
+            public void copy(String text) {
+              getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("memo", text));
+            }
+
+            @JavascriptInterface
+            public boolean saveFile(String name, String text) {
+              ContentValues v = new ContentValues();
+              v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+              v.put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
+              v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+              Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+              if (uri == null) return false;
+              try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) return false;
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+                return true;
+              } catch (IOException e) {
+                return false;
+              }
+            }
+
+            @JavascriptInterface
+            public String start() {
+              String result = server.start();
+              if (!result.isEmpty()) keepScreen(true);
+              return result;
+            }
+
+            @JavascriptInterface
+            public void stop() {
+              server.stop();
+              keepScreen(false);
+            }
+          }
+
+          private void keepScreen(boolean on) {
+            runOnUiThread(() -> {
+              if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+          }
+
+          @Override
+          protected void onCreate(Bundle state) {
+            super.onCreate(state);
+            requestWindowFeature(Window.FEATURE_NO_TITLE);
+            server = new MemoServer(getApplicationContext());
+            web = new WebView(this);
+            web.setBackgroundColor(Color.WHITE);
+            web.getSettings().setJavaScriptEnabled(true);
+            web.setWebChromeClient(new WebChromeClient());
+            web.addJavascriptInterface(new Bridge(), "Memo");
+            setContentView(web);
+            getWindow().setStatusBarColor(Color.WHITE);
+            getWindow().setNavigationBarColor(Color.WHITE);
+            getWindow().getDecorView().setSystemUiVisibility(
+              View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            web.loadUrl("file:///android_asset/index.html");
+          }
+
+          @Override
+          protected void onStop() {
+            super.onStop();
+            new Thread(() -> server.stop()).start();
+            keepScreen(false);
+          }
+
+          @Override
+          public void onBackPressed() {
+            web.evaluateJavascript("back()", r -> {
+              if (!"true".equals(r)) finish();
+            });
+          }
+        }
+      F_SERVER: |
+        package kr.memo.app;
+
+        import android.content.Context;
+        import android.net.Uri;
+        import java.io.BufferedReader;
+        import java.io.IOException;
+        import java.io.InputStreamReader;
+        import java.io.OutputStream;
+        import java.net.Inet4Address;
+        import java.net.InetAddress;
+        import java.net.NetworkInterface;
+        import java.net.ServerSocket;
+        import java.net.Socket;
+        import java.net.SocketException;
+        import java.nio.charset.StandardCharsets;
+        import java.security.SecureRandom;
+        import java.util.Collections;
+        import org.json.JSONArray;
+        import org.json.JSONException;
+        import org.json.JSONObject;
+
+        public class MemoServer {
+          private final Context context;
+          private ServerSocket socket;
+          private volatile String pin = "";
+          private volatile int fails = 0;
+
+          MemoServer(Context context) {
+            this.context = context;
+          }
+
+          synchronized String start() {
+            stop();
+            String ip = address();
+            if (ip.isEmpty()) return "";
+            try {
+              ServerSocket s;
+              try {
+                s = new ServerSocket(8080);
+              } catch (IOException busy) {
+                s = new ServerSocket(0);
+              }
+              socket = s;
+              fails = 0;
+              pin = String.valueOf(100000 + new SecureRandom().nextInt(900000));
+              final ServerSocket running = s;
+              new Thread(() -> accept(running)).start();
+              return "http://" + ip + ":" + s.getLocalPort() + "|" + pin;
+            } catch (IOException e) {
+              return "";
+            }
+          }
+
+          synchronized void stop() {
+            pin = "";
+            if (socket == null) return;
+            try {
+              socket.close();
+            } catch (IOException ignored) {
+            }
+            socket = null;
+          }
+
+          private String address() {
+            try {
+              for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!n.isUp() || !n.getName().matches("(wlan|swlan|ap|rndis|eth).*")) continue;
+                for (InetAddress a : Collections.list(n.getInetAddresses())) {
+                  if (a instanceof Inet4Address && a.isSiteLocalAddress()) return a.getHostAddress();
+                }
+              }
+            } catch (SocketException ignored) {
+            }
+            return "";
+          }
+
+          private void accept(ServerSocket s) {
+            while (!s.isClosed()) {
+              try {
+                Socket c = s.accept();
+                new Thread(() -> handle(c)).start();
+              } catch (IOException ignored) {
+              }
+            }
+          }
+
+          private void handle(Socket client) {
+            try (Socket c = client) {
+              c.setSoTimeout(5000);
+              BufferedReader in = new BufferedReader(
+                new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+              String first = in.readLine();
+              if (first == null) return;
+              String line;
+              while ((line = in.readLine()) != null && !line.isEmpty()) { }
+              String[] parts = first.split(" ");
+              if (parts.length < 2 || !parts[0].equals("GET")) return;
+              Uri uri = Uri.parse("http://memo" + parts[1]);
+              OutputStream out = c.getOutputStream();
+              String given = uri.getQueryParameter("pin");
+              String now = pin;
+              if (given == null) {
+                html(out, form(""));
+                return;
+              }
+              if (now.isEmpty() || !now.equals(given.trim())) {
+                fails++;
+                html(out, form("번호가 달라요. 휴대폰 화면의 번호를 확인하세요."));
+                if (fails >= 5) stop();
+                return;
+              }
+              JSONArray list = new JSONArray(
+                context.getSharedPreferences("memo", Context.MODE_PRIVATE).getString("list", "[]"));
+              if ("/file".equals(uri.getPath())) {
+                String id = uri.getQueryParameter("id");
+                if (id == null || !id.matches("\\d{1,6}") || Integer.parseInt(id) >= list.length()) return;
+                JSONObject m = list.getJSONObject(Integer.parseInt(id));
+                send(out, "application/octet-stream",
+                  "Content-Disposition: attachment; filename*=UTF-8''" + Uri.encode(m.getString("file")) + "\r\n",
+                  m.getString("text"));
+                return;
+              }
+              StringBuilder b = new StringBuilder("<h1>코드 메모장</h1>");
+              if (list.length() == 0) b.append("<p>저장된 메모가 없어요.</p>");
+              for (int i = 0; i < list.length(); i++) {
+                JSONObject m = list.getJSONObject(i);
+                String text = m.getString("text");
+                b.append("<h2>").append(esc(m.getString("title"))).append("</h2><p>")
+                  .append(text.split("\n", -1).length).append("줄 · ").append(text.length()).append("글자</p>")
+                  .append("<button onclick=\"cp('t").append(i).append("',this)\">전체 복사</button> ")
+                  .append("<a href=\"/file?id=").append(i).append("&amp;pin=").append(now).append("\">파일로 받기</a>")
+                  .append("<textarea readonly wrap=\"off\" id=\"t").append(i).append("\">\n")
+                  .append(esc(text)).append("</textarea>");
+              }
+              b.append("<script>function cp(id,b){document.getElementById(id).select();")
+                .append("b.textContent=document.execCommand('copy')?'복사했어요':'Ctrl+C를 누르세요'}</script>");
+              html(out, b.toString());
+            } catch (IOException | JSONException ignored) {
+            }
+          }
+
+          private String form(String error) {
+            return "<h1>코드 메모장</h1><p>휴대폰에 보이는 번호 6자리를 입력하세요.</p><form>"
+              + "<input name=\"pin\" inputmode=\"numeric\" autocomplete=\"off\" autofocus> <button>열기</button></form>"
+              + "<p style=\"color:#b3261e\">" + error + "</p>";
+          }
+
+          private void html(OutputStream out, String body) throws IOException {
+            send(out, "text/html; charset=utf-8", "",
+              "<!DOCTYPE html><html lang=\"ko\"><meta charset=\"utf-8\"><title>코드 메모장</title><style>"
+              + "body{max-width:960px;margin:32px auto;padding:0 16px;font-family:sans-serif}"
+              + "textarea{display:block;width:100%;height:320px;margin:12px 0 32px;font:13px/1.5 monospace;tab-size:4}"
+              + "button,input,a{font-size:16px;padding:8px 14px}</style><body>" + body + "</body></html>");
+          }
+
+          private void send(OutputStream out, String type, String extra, String body) throws IOException {
+            byte[] data = body.getBytes(StandardCharsets.UTF_8);
+            out.write(("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Length: " + data.length
+              + "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n"
+              + extra + "\r\n").getBytes(StandardCharsets.UTF_8));
+            out.write(data);
+            out.flush();
+          }
+
+          private static String esc(String s) {
+            return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+          }
+        }
+      F_HTML: |
+        <!DOCTYPE html>
+        <html lang="ko">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>코드 메모장</title>
+        <style>
+        :root{color-scheme:light;--card:#f1f3f2;--sub:#5b625f;--main:#1f7a5c}
+        *{box-sizing:border-box}
+        body{margin:0;padding:16px;background:#fff;color:#111;font-family:system-ui,sans-serif}
+        [hidden]{display:none!important}
+        button,input{font:inherit;color:inherit;background:var(--card);border:0;border-radius:10px;min-height:46px;padding:0 12px}
+        .main{background:var(--main);color:#fff;font-weight:600}
+        .row{display:flex;gap:6px;margin-bottom:8px}
+        .row>*{flex:1;min-width:0}
+        h1{font-size:22px;margin:4px 0 16px}
+        .item{display:block;width:100%;text-align:left;padding:12px 14px;margin-bottom:8px}
+        .item b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .sub{font-size:13px;color:var(--sub)}
+        #send{background:var(--card);border-radius:12px;padding:16px;margin-bottom:16px}
+        .addr{font-size:19px;font-weight:600;word-break:break-all;margin:4px 0 12px}
+        #edit{display:flex;flex-direction:column;height:calc(100vh - 32px)}
+        textarea{flex:1;width:100%;min-height:120px;border:1px solid #c5cbc8;border-radius:10px;padding:10px;font:13px/1.5 monospace;tab-size:4;white-space:pre;overflow:auto;resize:none;color:#111;background:#fff}
+        #info{margin:8px 0 0;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+        </style>
+        </head>
+        <body>
+        <div id="home">
+          <h1>코드 메모장</h1>
+          <div class="row">
+            <button id="add" class="main">새 메모</button>
+            <button id="pc">PC로 보내기</button>
+          </div>
+          <div id="send" hidden>
+            <div class="sub">PC 브라우저 주소창에 입력</div>
+            <div class="addr" id="url"></div>
+            <div class="sub">번호</div>
+            <div class="addr" id="pin"></div>
+            <div class="sub">같은 와이파이에서만 열려요. 이 화면을 켜 두세요.</div>
+          </div>
+          <div id="list"></div>
+        </div>
+        <div id="edit" hidden>
+          <div class="row">
+            <button id="close" style="flex:0 0 64px">목록</button>
+            <input id="title" placeholder="제목 (예: apk.yml)" aria-label="제목" autocomplete="off">
+          </div>
+          <div class="row">
+            <button id="paste" class="main">붙여넣기</button>
+            <button id="copy">복사</button>
+            <button id="file">파일 저장</button>
+            <button id="del">삭제</button>
+          </div>
+          <textarea id="text" wrap="off" aria-label="내용" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+          <div id="info" class="sub"></div>
+        </div>
+        <script>
+        const $ = id => document.getElementById(id);
+        let memos = JSON.parse(Memo.load()), now = null, timer = 0;
+
+        function fileName(title) {
+          const n = title.trim().replace(/[\\/:*?"<>|]/g, '_') || '메모';
+          return /\.[A-Za-z0-9]+$/.test(n) ? n : n + '.txt';
+        }
+        function flush() {
+          clearTimeout(timer);
+          if (now) {
+            now.title = $('title').value.trim() || '제목 없음';
+            now.file = fileName($('title').value);
+            now.text = $('text').value;
+          }
+          if (!Memo.store(JSON.stringify(memos))) alert('저장하지 못했어요. 저장 공간을 확인해 주세요.');
+        }
+        function info() {
+          const t = $('text').value, lines = t.split('\n');
+          const last = lines.filter(x => x.trim()).pop() || '';
+          $('info').textContent = (t ? lines.length : 0) + '줄 · ' + t.length + '글자 · 마지막 줄: ' + last.trim();
+        }
+        function changed() {
+          info();
+          clearTimeout(timer);
+          timer = setTimeout(flush, 400);
+        }
+        function list() {
+          $('list').textContent = '';
+          if (!memos.length) $('list').textContent = '아직 메모가 없어요.';
+          for (const m of memos) {
+            const b = document.createElement('button'), t = document.createElement('b'), s = document.createElement('span');
+            b.className = 'item';
+            t.textContent = m.title;
+            s.className = 'sub';
+            s.textContent = m.text.split('\n').length + '줄 · ' + m.text.length + '글자';
+            b.append(t, s);
+            b.onclick = () => open(m);
+            $('list').append(b);
+          }
+        }
+        function open(m) {
+          now = m;
+          $('title').value = m.title === '제목 없음' ? '' : m.title;
+          $('text').value = m.text;
+          $('home').hidden = true;
+          $('edit').hidden = false;
+          info();
+        }
+        function back() {
+          if (!now) return false;
+          flush();
+          now = null;
+          $('edit').hidden = true;
+          $('home').hidden = false;
+          list();
+          return true;
+        }
+        function sending(on) {
+          $('send').hidden = !on;
+          $('pc').textContent = on ? '보내기 끝내기' : 'PC로 보내기';
+        }
+        $('add').onclick = () => {
+          const m = {title: '제목 없음', file: '메모.txt', text: ''};
+          memos.unshift(m);
+          open(m);
+        };
+        $('close').onclick = back;
+        $('title').oninput = changed;
+        $('text').oninput = changed;
+        $('paste').onclick = () => {
+          const t = Memo.paste(), x = $('text');
+          if (!t) { alert('복사된 글자가 없어요.'); return; }
+          x.setRangeText(t, x.selectionStart, x.selectionEnd, 'end');
+          changed();
+        };
+        $('copy').onclick = () => {
+          Memo.copy($('text').value);
+          $('copy').textContent = '복사됨';
+          setTimeout(() => { $('copy').textContent = '복사'; }, 1500);
+        };
+        $('file').onclick = () => {
+          const n = fileName($('title').value);
+          alert(Memo.saveFile(n, $('text').value) ? '다운로드 폴더에 저장했어요: ' + n : '파일을 저장하지 못했어요.');
+        };
+        $('del').onclick = () => {
+          if (!confirm('이 메모를 삭제할까요?')) return;
+          clearTimeout(timer);
+          memos = memos.filter(m => m !== now);
+          now = null;
+          flush();
+          $('edit').hidden = true;
+          $('home').hidden = false;
+          list();
+        };
+        $('pc').onclick = () => {
+          if (!$('send').hidden) { Memo.stop(); sending(false); return; }
+          const r = Memo.start();
+          if (!r) { alert('와이파이에 연결한 뒤 다시 눌러 주세요.'); return; }
+          const [url, pin] = r.split('|');
+          $('url').textContent = url;
+          $('pin').textContent = pin;
+          sending(true);
+        };
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) { flush(); sending(false); }
+        });
+        list();
+        </script>
+        </body>
+        </html>
+      F_END: ok
